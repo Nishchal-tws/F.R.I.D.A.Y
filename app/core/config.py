@@ -4,6 +4,8 @@ from dotenv import load_dotenv
 import os
 from pydantic_settings import BaseSettings, SettingsConfigDict, PydanticBaseSettingsSource, JsonConfigSettingsSource
 
+load_dotenv()  # must run before os.getenv below, otherwise .env values aren't visible
+
 model_config_path = os.getenv('MODEL_CONFIG_PATH')
 
 
@@ -33,9 +35,9 @@ class ModelSettings(BaseSettings):
 
     model_config = SettingsConfigDict(
       json_file=model_config_path, json_file_encoding="utf-8"
-  )
-    
-        # 2. Expand the customization method
+    )
+
+    # 2. Expand the customization method
     @classmethod
     def settings_customise_sources(
         cls,
@@ -59,6 +61,21 @@ class ModelSettings(BaseSettings):
 
 model_settings = ModelSettings()
 model_settings.workspace = model_settings.workspace.resolve()
+
+
+class MemorySettings(BaseSettings):
+    # Reads DB_URL from the OS environment first, then from .env
+    db_url: str = "sqlite:///friday_memory.db"
+    db_echo: bool = False
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",  # .env holds other keys (MODEL_CONFIG_PATH, ...) that aren't fields here
+    )
+
+
+memory_settings = MemorySettings()
 
 
 def validate_local_only_configuration() -> None:

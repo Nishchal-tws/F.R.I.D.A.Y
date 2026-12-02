@@ -1,18 +1,26 @@
 import uuid
 from datetime import datetime, date
-from sqlalchemy import String, ForeignKey, func
+from sqlalchemy import String, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from base import Base
+from app.llm.memory.base import Base
 
 def new_id() -> str:
     return str(uuid.uuid4())
+
+# Single clock for all memory tables: Python's local time, never the database's.
+# (SQLite's CURRENT_TIMESTAMP is UTC, which disagrees with local dates around midnight.)
+def now() -> datetime:
+    return datetime.now()
+
+def today() -> date:
+    return now().date()
 
 class EpisodicMemory(Base):
     
     __tablename__ = "EpisodicMemory"
     
     id: Mapped[str] = mapped_column(String(100), primary_key=True, default = new_id)
-    day: Mapped[date] = mapped_column(unique = True)
+    day: Mapped[date] = mapped_column(unique = True, default = today)
     summary: Mapped[str | None]
     
     working_memories: Mapped[list["WorkingMemory"]] = relationship(
@@ -27,8 +35,8 @@ class WorkingMemory(Base):
     
     __tablename__ = "WorkingMemory"
     
-    id: Mapped[str] = mapped_column(String(100), primary_key=True)
-    timestamp: Mapped[datetime] = mapped_column(server_default = func.now())
+    id: Mapped[str] = mapped_column(String(100), primary_key=True, default = new_id)
+    timestamp: Mapped[datetime] = mapped_column(default = now)
     keywords: Mapped[str | None]
     user_prompt: Mapped[str]
     llm_output: Mapped[str | None]
