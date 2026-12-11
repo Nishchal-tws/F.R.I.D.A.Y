@@ -67,6 +67,10 @@ class MemorySettings(BaseSettings):
     # Reads DB_URL from the OS environment first, then from .env
     db_url: str = "sqlite:///friday_memory.db"
     db_echo: bool = False
+    working_ttl_days: int = 7
+    episodic_ttl_days: int = 30
+    episodic_initial_stability: float = 3.0
+    working_window_size: int = 50
 
     model_config = SettingsConfigDict(
         env_file=".env",
