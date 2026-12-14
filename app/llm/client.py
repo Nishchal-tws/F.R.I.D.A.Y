@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import httpx
 
-from app.core.config import ModelSettings
+from app.core.config import ModelSettings, validate_local_only_configuration
 
 
 class OllamaClient:
     """Local-only Ollama client. No cloud fallback is implemented."""
 
     def __init__(self, settings: ModelSettings):
+        # Runs on every construction, including after update_client_params(), so a remote client cannot exist
+        validate_local_only_configuration(settings)
         self.settings = settings
 
     async def health(self) -> dict:

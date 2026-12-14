@@ -71,6 +71,9 @@ class MemorySettings(BaseSettings):
     episodic_ttl_days: int = 30
     episodic_initial_stability: float = 3.0
     working_window_size: int = 50
+    working_promote_threshold: float = 0.5   # working -> episodic when promotion score >= this
+    soul_threshold: float = 0.6              # episodic -> soul.md when score at expiry >= this
+    prune_interval_seconds: int = 3600
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -82,22 +85,26 @@ class MemorySettings(BaseSettings):
 memory_settings = MemorySettings()
 
 
-def validate_local_only_configuration() -> None:
-    """Fail fast if FRIDAY is configured to use a remote endpoint/model."""
+def validate_local_only_configuration(settings: ModelSettings | None = None) -> None:
+    """Fail fast if FRIDAY is configured to use a remote endpoint/model.
+
+    Checks `settings` if given (OllamaClient passes its own), otherwise the global model_settings.
+    """
+    settings = settings or model_settings
     allowed_hosts = {"127.0.0.1", "localhost", "::1"}
     from urllib.parse import urlparse
 
-    parsed = urlparse(model_settings.ollama_base_url)
+    parsed = urlparse(settings.ollama_base_url)
     host = (parsed.hostname or "").lower()
     if host not in allowed_hosts:
         raise RuntimeError(
-            "FRIDAY is local-only. FRIDAY_OLLAMA_BASE_URL must point to localhost. "
-            f"Got: {model_settings.ollama_base_url}"
+            "FRIDAY is local-only. ollama_base_url must point to localhost. "
+            f"Got: {settings.ollama_base_url}"
         )
 
-    model = model_settings.ollama_model.lower()
+    model = settings.ollama_model.lower()
     if "-cloud" in model or model.endswith("cloud"):
         raise RuntimeError(
             "FRIDAY is local-only. Cloud Ollama model names are not allowed: "
-            f"{model_settings.ollama_model}"
+            f"{settings.ollama_model}"
         )

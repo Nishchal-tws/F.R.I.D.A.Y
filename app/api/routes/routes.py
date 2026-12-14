@@ -2,8 +2,9 @@ import asyncio
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
-from app.core.config import settings
+from app.core.config import model_settings
 from app.llm.client import OllamaClient
+from app.llm.state.state_manager import get_state_manager
 from app.schemas.chat import (
     ApprovalDecision,
     ApprovalResult,
@@ -18,7 +19,7 @@ router = APIRouter(prefix="/api")
 
 # One broker for the process. A request opened by the WebSocket transport can
 # be answered over REST and vice versa; there is only ever one pending set.
-broker = ApprovalBroker(settings.approval_timeout_seconds)
+broker = ApprovalBroker(model_settings.approval_timeout_seconds)
 
 
 @router.get("/health")
@@ -29,14 +30,16 @@ def health():
 @router.get("/local-status")
 async def local_status():
     """Show whether the local Ollama server is reachable and the configured model is installed."""
-    client = OllamaClient(settings.ollama_base_url, settings.ollama_model)
+    # The live config, so a model changed via update_client_params() is what gets reported
+    config = get_state_manager().config
+    client = OllamaClient(config)
     try:
         data = await client.health()
     except Exception as exc:
         return {
             "local_only": True,
             "ollama_reachable": False,
-            "model": settings.ollama_model,
+            "model": config.ollama_model,
             "error": str(exc),
         }
 
@@ -44,8 +47,8 @@ async def local_status():
     return {
         "local_only": True,
         "ollama_reachable": True,
-        "model": settings.ollama_model,
-        "model_installed": settings.ollama_model in names,
+        "model": config.ollama_model,
+        "model_installed": config.ollama_model in names,
     }
 
 
