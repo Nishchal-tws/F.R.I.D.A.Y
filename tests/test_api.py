@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 
 from app.api.routes import routes
+from app.llm.memory.schema import WorkingMemory
 from app.main import app
 
 
@@ -228,3 +229,17 @@ def test_websocket_keeps_memory_across_turns(client, scripted_llm, workspace):
 
     roles = [message["role"] for message in llm.calls[-1]]
     assert roles.count("user") == 2
+
+
+def test_rest_and_websocket_turns_share_one_long_term_memory(client, scripted_llm, workspace, state):
+    """Every agent the routes create writes to the same process-wide memory."""
+    scripted_llm([final_message("via rest"), final_message("via socket")])
+
+    client.post("/api/chat", json={"message": "rest turn"})
+    with client.websocket_connect("/api/ws/chat") as ws:
+        ws.send_json({"message": "socket turn"})
+        ws.receive_json()
+
+    with state.memory.SessionLocal() as session:
+        prompts = {row.user_prompt for row in session.query(WorkingMemory)}
+    assert prompts == {"rest turn", "socket turn"}

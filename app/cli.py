@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 from app.services.agent import FridayAgent
 
@@ -23,18 +24,19 @@ class FRIDAYCLI:
 
 async def main():
     cli = FRIDAYCLI()
+    config = cli.agent.state.config
     print("FRIDAY v0.1 online and ready to assist you")
-    print("LLM:", cli.agent.llm.model)
-    print("Ollama:", cli.agent.llm.base_url)
+    print("LLM:", config.ollama_model)
+    print("Ollama:", config.ollama_base_url)
     print("Workspace:", cli.agent.context.workspace)
     print("Type 'exit' to quit.")
 
     try:
         data = await cli.agent.llm.health()
         models = {item.get("name") for item in data.get("models", [])}
-        if cli.agent.llm.model not in models:
-            print(f"\nWARNING: model '{cli.agent.llm.model}' is not installed locally.")
-            print(f"Run: ollama pull {cli.agent.llm.model}")
+        if config.ollama_model not in models:
+            print(f"\nWARNING: model '{config.ollama_model}' is not installed locally.")
+            print(f"Run: ollama pull {config.ollama_model}")
     except Exception as exc:
         print("\nWARNING: local Ollama is not reachable.")
         print("Start Ollama and make sure its local API is available at 127.0.0.1:11434")

@@ -1,11 +1,14 @@
 import json
+import logging
+from collections import deque
 from typing import Awaitable, Callable
 import re
 
-from app.core.config import settings
 from app.llm.client import OllamaClient
-from app.memory.manager import ConversationMemory
+from app.llm.state.state_manager import ModelStateManager, get_state_manager
 from app.tools.registry import TOOL_DEFINITIONS, TOOL_FUNCTIONS, ToolContext, ToolError
+
+logger = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = """You are FRIDAY, a private personal engineering assistant.
 The user is the developer and decision-maker.
@@ -26,6 +29,10 @@ Clearly distinguish proposed actions from executed actions and verified results.
 REQUIRES_APPROVAL = frozenset({"write_file", "run_shell"})
 
 ApprovalFn = Callable[[str, dict], Awaitable[bool]]
+
+# Hard cap on one conversation's in-process history, so a long session can't grow forever.
+# What the model actually sees is decided per turn by ModelStateManager.trim_context().
+MAX_HISTORY_MESSAGES = 100
 
 
 
@@ -94,14 +101,31 @@ class FridayAgent:
     '''@Author: Nischal 
     @since: 23 Sept 2026
     '''
-    def __init__(self, approval_fn: ApprovalFn | None = None):
-        self.llm = OllamaClient(settings.ollama_base_url, settings.ollama_model)
-        self.memory = ConversationMemory()
+    def __init__(self, approval_fn: ApprovalFn | None = None, state: ModelStateManager | None = None):
+        # Shared by every agent in the process: model config, Ollama client and long-term memory
+        self.state = state or get_state_manager()
+        # This conversation's full history (capped). Never trimmed in place: each turn sends a trimmed copy
+        self.history: deque[dict] = deque(maxlen=MAX_HISTORY_MESSAGES)
+        config = self.state.config
         self.context = ToolContext(
-            settings.workspace, settings.max_file_bytes, settings.shell_timeout_seconds
+            config.workspace.resolve(), config.max_file_bytes, config.shell_timeout_seconds
         )
         self.approval_fn = approval_fn
         self.tool_events = []
+
+    @property
+    def llm(self) -> OllamaClient:
+        # Read through the state manager every time, so update_client_params() takes effect immediately
+        return self.state.client
+
+    def _finish_turn(self, user_message: str, response: str) -> str:
+        self.history.append({"role": "assistant", "content": response})
+        try:
+            self.state.update_memory(user_prompt=user_message, llm_output=response)
+        except Exception:
+            # The user already has an answer; a memory write failure shouldn't take it away
+            logger.exception("Failed to store the exchange in working memory")
+        return response
 
     async def _approve(self, tool: str, arguments: dict) -> bool:
         """A mutating tool runs only if a human approves it.
@@ -126,15 +150,15 @@ class FridayAgent:
 
     async def chat(self, user_message: str) -> str:
         self.tool_events = []
-        self.memory.add("user", user_message)
-        messages = [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            *self.memory.as_messages(),
-        ]
+        self.history.append({"role": "user", "content": user_message})
+        # A trimmed copy that fits num_ctx; self.history itself keeps everything
+        messages = self.state.trim_context(
+            [{"role": "system", "content": SYSTEM_PROMPT}, *self.history]
+        )
 
 
         if _wants_file_contents(user_message):
-            path = _mentioned_file(self.memory.as_messages())
+            path = _mentioned_file(list(self.history))
             if path:
                 args = {"path": path}
                 try:
@@ -150,17 +174,15 @@ class FridayAgent:
                 ]
                 result = await self.llm.chat(followup, tools=None)
                 response = result.get("message", {}).get("content", "").strip()
-                self.memory.add("assistant", response)
-                return response
+                return self._finish_turn(user_message, response)
 
-        for _ in range(settings.max_tool_iterations):
+        for _ in range(self.state.config.max_tool_iterations):
             result = await self.llm.chat(messages, tools=TOOL_DEFINITIONS)
             assistant = result.get("message", {})
             calls = assistant.get("tool_calls") or []
             if not calls:
                 response = (assistant.get("content") or "").strip()
-                self.memory.add("assistant", response)
-                return response
+                return self._finish_turn(user_message, response)
 
 
             for call in calls:

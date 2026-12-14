@@ -7,9 +7,10 @@ and no caller-supplied value can substitute for that yes.
 import inspect
 
 import pytest
-from conftest import final_message, tool_call_message
+from conftest import count, final_message, tool_call_message
 
-from app.services.agent import REQUIRES_APPROVAL, FridayAgent
+from app.llm.memory.schema import WorkingMemory
+from app.services.agent import MAX_HISTORY_MESSAGES, REQUIRES_APPROVAL, SYSTEM_PROMPT, FridayAgent
 
 
 def approver(decision, log=None):
@@ -199,3 +200,67 @@ async def test_memory_carries_across_turns(scripted_llm, workspace):
 async def agent_chat_twice(agent):
     await agent.chat("one")
     await agent.chat("two")
+
+
+# --- memory integration ------------------------------------------------------------------
+
+async def test_each_finished_turn_is_stored_in_working_memory(scripted_llm, workspace, state):
+    scripted_llm([final_message("Hello Sir.")])
+
+    await FridayAgent().chat("hello")
+
+    with state.memory.SessionLocal() as session:
+        rows = session.query(WorkingMemory).all()
+        assert [(r.user_prompt, r.llm_output) for r in rows] == [("hello", "Hello Sir.")]
+
+
+async def test_a_turn_that_hits_the_iteration_ceiling_is_not_stored(scripted_llm, workspace, state):
+    scripted_llm([tool_call_message("git_status") for _ in range(50)])
+
+    await FridayAgent(approval_fn=approver(True)).chat("loop")
+
+    assert count(state.memory, WorkingMemory) == 0
+
+
+async def test_the_model_gets_a_trimmed_copy_while_history_keeps_everything(
+    scripted_llm, workspace, state, monkeypatch
+):
+    # Room for the system prompt plus ~30 tokens of conversation
+    system_tokens = len(SYSTEM_PROMPT) // 4 + 4
+    monkeypatch.setattr(state.config, "num_predict", 10)
+    monkeypatch.setattr(state.config, "num_ctx", system_tokens + 40)
+    llm = scripted_llm([final_message("a" * 40) for _ in range(3)])
+    agent = FridayAgent()
+
+    for question in ("q1" * 20, "q2" * 20, "q3" * 20):
+        await agent.chat(question)
+
+    assert len(agent.history) == 6  # nothing removed from the agent's own history
+    sent = llm.calls[-1]
+    assert sent[0]["content"] == SYSTEM_PROMPT
+    assert sent[-1]["content"] == "q3" * 20
+    assert len(sent) < 1 + 5  # older turns were left out of what the model saw
+
+
+async def test_history_is_capped(scripted_llm, workspace):
+    scripted_llm([final_message("ok") for _ in range(MAX_HISTORY_MESSAGES)])
+    agent = FridayAgent()
+
+    for i in range(MAX_HISTORY_MESSAGES // 2 + 5):
+        await agent.chat(f"message {i}")
+
+    assert len(agent.history) == MAX_HISTORY_MESSAGES
+
+
+async def test_a_memory_failure_does_not_lose_the_answer(scripted_llm, workspace, state, monkeypatch):
+    def broken(**kwargs):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(state, "update_memory", broken)
+    scripted_llm([final_message("Still here.")])
+    agent = FridayAgent()
+
+    answer = await agent.chat("hello")
+
+    assert answer == "Still here."
+    assert agent.history[-1] == {"role": "assistant", "content": "Still here."}
