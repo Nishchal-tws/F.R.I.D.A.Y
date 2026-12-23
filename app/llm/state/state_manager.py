@@ -4,8 +4,11 @@ import logging
 import os
 
 from app.core.config import ModelSettings
-from app.llm.client import OllamaClient
+from app.llm.keys.selector import ModelSelector
+from app.llm.keys.store import EnvKeyStore, KeyStore
 from app.llm.memory.manager import MemoryManager
+from app.llm.providers.base import LLMProvider
+from app.llm.providers.model_registry import ModelEntry, ModelRegistry
 
 logging.basicConfig(
     level=logging.INFO,
@@ -15,11 +18,20 @@ logging.basicConfig(
 model_config_path = os.getenv('MODEL_CONFIG_PATH')
 class ModelStateManager:
 
-    def __init__(self, config_path: Path | str | None = model_config_path, memory: MemoryManager | None = None):
+    def __init__(
+        self,
+        config_path: Path | str | None = model_config_path,
+        memory: MemoryManager | None = None,
+        registry: ModelRegistry | None = None,
+        key_store: KeyStore | None = None,
+    ):
 
         self.config_path = config_path
         self.config = self.load_config()
-        self.client = self.init_client()
+        self.registry = registry or ModelRegistry.default()
+        self.key_store = key_store or EnvKeyStore()
+        self.selector = ModelSelector(self.registry, self.key_store, self.config)
+        self.client: LLMProvider = self.init_client()
         self.memory = self.init_memory(memory)
 
     def load_config(self) -> ModelSettings:
@@ -44,10 +56,16 @@ class ModelStateManager:
         logging.info(f"using default model config which is {default_config.ollama_model} with temperature {default_config.temperature} and Model context length {default_config.num_ctx}")
         return default_config
     
-    def init_client(self) -> OllamaClient:
-        
-        return OllamaClient(self.config)
-    
+    def init_client(self) -> LLMProvider:
+        return self.selector.resolve()
+
+    def set_active_model(self, model_id: str) -> ModelEntry:
+        """Switch the active model after verifying its API key (if required)."""
+        entry = self.selector.set_active(model_id)
+        self.client = self.selector.resolve()
+        logging.info(f"Active model switched to {entry.id} ({entry.provider})")
+        return entry
+
     def update_client_params(self, **kwargs) -> ModelSettings:
 
         # Only catches typos / non-existent fields — partial updates are fine
@@ -60,8 +78,10 @@ class ModelStateManager:
         updated_config = ModelSettings(**{**self.config.model_dump(), **kwargs})
 
         # Build the client first: it raises on a remote URL / cloud model, and then nothing has changed
-        new_client = OllamaClient(updated_config)
+        candidate_selector = ModelSelector(self.registry, self.key_store, updated_config)
+        new_client = candidate_selector.resolve()
         self.config = updated_config
+        self.selector = candidate_selector
         self.client = new_client
         self.save_config()
 

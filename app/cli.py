@@ -24,22 +24,26 @@ class FRIDAYCLI:
 
 async def main():
     cli = FRIDAYCLI()
-    config = cli.agent.state.config
+    state = cli.agent.state
+    active = state.selector.active()
     print("FRIDAY v0.1 online and ready to assist you")
-    print("LLM:", config.ollama_model)
-    print("Ollama:", config.ollama_base_url)
+    print("Model:", f"{active.label} ({active.id}, provider={active.provider})")
+    if active.is_local:
+        print("Ollama:", state.config.ollama_base_url)
     print("Workspace:", cli.agent.context.workspace)
-    print("Type 'exit' to quit.")
+    print("Type '/models' to list models, '/model <id>' to switch, or 'exit' to quit.")
 
     try:
         data = await cli.agent.llm.health()
-        models = {item.get("name") for item in data.get("models", [])}
-        if config.ollama_model not in models:
-            print(f"\nWARNING: model '{config.ollama_model}' is not installed locally.")
-            print(f"Run: ollama pull {config.ollama_model}")
+        if active.is_local:
+            models = {item.get("name") for item in data.get("models", [])}
+            if state.config.ollama_model not in models:
+                print(f"\nWARNING: model '{state.config.ollama_model}' is not installed locally.")
+                print(f"Run: ollama pull {state.config.ollama_model}")
     except Exception as exc:
-        print("\nWARNING: local Ollama is not reachable.")
-        print("Start Ollama and make sure its local API is available at 127.0.0.1:11434")
+        print(f"\nWARNING: active provider '{active.provider}' health check failed.")
+        if active.is_local:
+            print("Start Ollama and make sure its local API is available at 127.0.0.1:11434")
         print("Details:", exc)
 
     while True:
@@ -52,6 +56,23 @@ async def main():
             continue
         if user.lower() in {"exit", "quit"}:
             break
+        if user.lower() == "/models":
+            active_id = state.selector.active().id
+            for entry in state.registry.list_models(include_deprecated=False):
+                marker = "*" if entry.id == active_id else " "
+                key_note = "local" if not entry.requires_key else (
+                    "key set" if state.selector.has_key_for(entry.id) else "no key"
+                )
+                print(f" {marker} {entry.id:28} {entry.label:22} [{entry.provider}, {key_note}]")
+            continue
+        if user.lower().startswith("/model "):
+            target = user.split(None, 1)[1].strip()
+            try:
+                entry = state.set_active_model(target)
+                print(f"\nFRIDAY > Switched active model to {entry.label} ({entry.id}).")
+            except Exception as exc:
+                print(f"\nFRIDAY ERROR > {exc}")
+            continue
 
         try:
             answer = await cli.agent.chat(user)
