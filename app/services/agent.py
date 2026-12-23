@@ -4,7 +4,7 @@ from collections import deque
 from typing import Awaitable, Callable
 import re
 
-from app.llm.client import OllamaClient
+from app.llm.providers.base import LLMProvider, Response, ToolCall
 from app.llm.state.state_manager import ModelStateManager, get_state_manager
 from app.tools.registry import TOOL_DEFINITIONS, TOOL_FUNCTIONS, ToolContext, ToolError
 
@@ -114,8 +114,8 @@ class FridayAgent:
         self.tool_events = []
 
     @property
-    def llm(self) -> OllamaClient:
-        # Read through the state manager every time, so update_client_params() takes effect immediately
+    def llm(self) -> LLMProvider:
+        # Read through the state manager every time, so model/param updates take effect immediately
         return self.state.client
 
     def _finish_turn(self, user_message: str, response: str) -> str:
@@ -168,38 +168,69 @@ class FridayAgent:
                 self.tool_events.append({"tool": "read_file", "arguments": args, "output": output})
                 followup = [
                     *messages,
-                    {"role": "assistant", "tool_calls": [{"function": {"name": "read_file", "arguments": args}}]},
-                    {"role": "tool", "content": output},
+                    {
+                        "role": "assistant",
+                        "tool_calls": [
+                            {"id": "synthetic_read_file", "function": {"name": "read_file", "arguments": args}}
+                        ],
+                    },
+                    {"role": "tool", "tool_call_id": "synthetic_read_file", "content": output},
                     {"role": "system", "content": "Answer the user's question using the file content just read. Confirm access plainly; do not ask the user to paste a file you have read."},
                 ]
                 result = await self.llm.chat(followup, tools=None)
-                response = result.get("message", {}).get("content", "").strip()
+                response = self._normalize_reply(result).text
                 return self._finish_turn(user_message, response)
 
         for _ in range(self.state.config.max_tool_iterations):
             result = await self.llm.chat(messages, tools=TOOL_DEFINITIONS)
-            assistant = result.get("message", {})
-            calls = assistant.get("tool_calls") or []
-            if not calls:
-                response = (assistant.get("content") or "").strip()
-                return self._finish_turn(user_message, response)
+            reply = self._normalize_reply(result)
+            if not reply.tool_calls:
+                return self._finish_turn(user_message, reply.text)
 
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": reply.text,
+                    "tool_calls": [
+                        {
+                            "id": call.id,
+                            "function": {"name": call.name, "arguments": call.arguments},
+                        }
+                        for call in reply.tool_calls
+                    ],
+                }
+            )
 
-            for call in calls:
-                fn = call.get("function", {})
-                name = fn.get("name")
-                arguments = fn.get("arguments") or {}
-                if isinstance(arguments, str):
-                    try:
-                        decoded = json.loads(arguments)
-                        arguments = decoded if isinstance(decoded, dict) else {}
-                    except json.JSONDecodeError:
-                        arguments = {}
-
-                output = await self._run_tool(name, arguments)
+            for call in reply.tool_calls:
+                output = await self._run_tool(call.name, call.arguments)
                 self.tool_events.append(
-                    {"tool": name, "arguments": arguments, "output": output}
+                    {"tool": call.name, "arguments": call.arguments, "output": output}
                 )
-                messages.append({"role": "tool", "content": output})
+                messages.append(
+                    {"role": "tool", "tool_call_id": call.id, "content": output}
+                )
 
         return "I stopped after the maximum tool iterations."
+
+    @staticmethod
+    def _normalize_reply(result: Response | dict) -> Response:
+        """Accept either a provider Response or a raw Ollama-style dict (for legacy stubs)."""
+        if isinstance(result, Response):
+            return result
+        assistant = result.get("message", {})
+        text = (assistant.get("content") or "").strip()
+        raw_calls = assistant.get("tool_calls") or []
+        tool_calls: list[ToolCall] = []
+        for idx, call in enumerate(raw_calls):
+            fn = call.get("function", {})
+            name = fn.get("name", "")
+            arguments = fn.get("arguments") or {}
+            if isinstance(arguments, str):
+                try:
+                    decoded = json.loads(arguments)
+                    arguments = decoded if isinstance(decoded, dict) else {}
+                except json.JSONDecodeError:
+                    arguments = {}
+            call_id = str(call.get("id") or f"call_{idx}")
+            tool_calls.append(ToolCall(id=call_id, name=name, arguments=arguments))
+        return Response(text=text, tool_calls=tool_calls)

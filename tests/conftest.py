@@ -39,15 +39,19 @@ os.environ["DB_URL"] = f"sqlite:///{_TMP / 'unused.db'}"
 import pytest  # noqa: E402
 from sqlalchemy import func, select  # noqa: E402
 
+from app.llm.keys.store import InMemoryKeyStore  # noqa: E402
 from app.llm.memory import manager as memory_module  # noqa: E402
 from app.llm.memory.manager import MemoryManager  # noqa: E402
+from app.llm.providers.base import Response, ToolCall  # noqa: E402
 from app.llm.state import state_manager as state_module  # noqa: E402
 from app.llm.state.state_manager import ModelStateManager  # noqa: E402
 from app.tools.registry import ToolContext  # noqa: E402
 
 
 class FakeLLM:
-    """Stands in for OllamaClient so tests never need a running model."""
+    """Stands in for an LLMProvider so tests never need a running model."""
+
+    name = "fake"
 
     def __init__(self, responses=None, model="test-model"):
         self.base_url = "http://127.0.0.1:11434"
@@ -67,18 +71,15 @@ class FakeLLM:
 
 def tool_call_message(name, **arguments):
     """An assistant turn that asks for one tool call."""
-    return {
-        "message": {
-            "role": "assistant",
-            "content": "",
-            "tool_calls": [{"function": {"name": name, "arguments": arguments}}],
-        }
-    }
+    return Response(
+        text="",
+        tool_calls=[ToolCall(id=f"call_{name}", name=name, arguments=arguments)],
+    )
 
 
 def final_message(text):
     """An assistant turn with no tool calls, which ends the agent loop."""
-    return {"message": {"role": "assistant", "content": text}}
+    return Response(text=text)
 
 
 def count(memory: MemoryManager, model) -> int:
@@ -131,7 +132,9 @@ def state(memory_paths, monkeypatch):
     shutil.copy(_MODEL_CONFIG, config_path)  # update_client_params() saves to it
 
     memory = MemoryManager(db_url=f"sqlite:///{memory_paths / 'state.db'}")
-    manager = ModelStateManager(config_path=config_path, memory=memory)
+    manager = ModelStateManager(
+        config_path=config_path, memory=memory, key_store=InMemoryKeyStore()
+    )
     monkeypatch.setattr(state_module, "_state_manager", manager)
 
     yield manager
