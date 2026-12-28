@@ -2,16 +2,18 @@ from pathlib import Path
 from typing import Tuple, Type
 from dotenv import load_dotenv
 import os
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict, PydanticBaseSettingsSource, JsonConfigSettingsSource
+from app.core.paths import user_data_dir
 
 load_dotenv()  # must run before os.getenv below, otherwise .env values aren't visible
 
-model_config_path = os.getenv('MODEL_CONFIG_PATH')
+model_config_path = os.getenv('MODEL_CONFIG_PATH') or str(user_data_dir() / "model_config.json")
 
 
 class ModelSettings(BaseSettings):
     app_name: str = "FRIDAY"
-    workspace: Path
+    workspace: Path = Field(default_factory=lambda: Path(os.getenv("FRIDAY_WORKSPACE", ".")))
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen2.5:7b-instruct"
     active_model: str = "local-qwen"
@@ -19,10 +21,11 @@ class ModelSettings(BaseSettings):
     shell_timeout_seconds: int = 120
     max_tool_iterations: int = 10
     approval_timeout_seconds: int = 120
+    pc_action_timeout_seconds: int = 30
     
     # Samplers
     temperature: float = 0.7
-    num_ctx: int = 2048
+    num_ctx: int = 8192
     top_p: float = 0.9
     top_k: int = 40
     min_p: float = 0.0
@@ -35,7 +38,8 @@ class ModelSettings(BaseSettings):
     seed: int = 0
 
     model_config = SettingsConfigDict(
-      json_file=model_config_path, json_file_encoding="utf-8"
+      json_file=model_config_path, json_file_encoding="utf-8",
+      env_prefix="FRIDAY_", extra="ignore",
     )
 
     # 2. Expand the customization method

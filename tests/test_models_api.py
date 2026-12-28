@@ -9,7 +9,12 @@ from app.main import app
 
 @pytest.fixture
 def client():
-    return TestClient(app)
+    return TestClient(
+        app,
+        client=("127.0.0.1", 12345),
+        base_url="http://127.0.0.1",
+        headers={"host": "127.0.0.1"},
+    )
 
 
 def test_list_models_defaults_to_local_active(client):

@@ -9,6 +9,7 @@ from app.llm.keys.store import EnvKeyStore, KeyStore
 from app.llm.memory.manager import MemoryManager
 from app.llm.providers.base import LLMProvider
 from app.llm.providers.model_registry import ModelEntry, ModelRegistry
+from app.services.audit import AuditLog
 
 logging.basicConfig(
     level=logging.INFO,
@@ -24,12 +25,14 @@ class ModelStateManager:
         memory: MemoryManager | None = None,
         registry: ModelRegistry | None = None,
         key_store: KeyStore | None = None,
+        audit_log: AuditLog | None = None,
     ):
 
         self.config_path = config_path
         self.config = self.load_config()
         self.registry = registry or ModelRegistry.default()
         self.key_store = key_store or EnvKeyStore()
+        self.audit_log = audit_log or AuditLog()
         self.selector = ModelSelector(self.registry, self.key_store, self.config)
         self._restore_active_model()
         self.client: LLMProvider = self.init_client()

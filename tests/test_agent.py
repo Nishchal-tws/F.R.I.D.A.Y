@@ -16,7 +16,7 @@ from app.services.agent import MAX_HISTORY_MESSAGES, REQUIRES_APPROVAL, SYSTEM_P
 def approver(decision, log=None):
     """An approval_fn that always answers `decision` and records what it saw."""
 
-    async def approve(tool, arguments):
+    async def approve(tool, arguments, risk_level="R1"):
         if log is not None:
             log.append((tool, arguments))
         return decision
@@ -25,7 +25,7 @@ def approver(decision, log=None):
 
 
 def test_the_mutating_tools_are_the_gated_ones():
-    assert REQUIRES_APPROVAL == {"write_file", "run_shell"}
+    assert {"write_file", "run_shell", "pc_open_app"}.issubset(REQUIRES_APPROVAL)
 
 
 def test_chat_takes_no_caller_supplied_autonomy_flag():

@@ -45,6 +45,7 @@ from app.llm.memory.manager import MemoryManager  # noqa: E402
 from app.llm.providers.base import Response, ToolCall  # noqa: E402
 from app.llm.state import state_manager as state_module  # noqa: E402
 from app.llm.state.state_manager import ModelStateManager  # noqa: E402
+from app.services.audit import AuditLog  # noqa: E402
 from app.tools.registry import ToolContext  # noqa: E402
 
 
@@ -133,7 +134,10 @@ def state(memory_paths, monkeypatch):
 
     memory = MemoryManager(db_url=f"sqlite:///{memory_paths / 'state.db'}")
     manager = ModelStateManager(
-        config_path=config_path, memory=memory, key_store=InMemoryKeyStore()
+        config_path=config_path,
+        memory=memory,
+        key_store=InMemoryKeyStore(),
+        audit_log=AuditLog(memory_paths / "audit.jsonl"),
     )
     monkeypatch.setattr(state_module, "_state_manager", manager)
 

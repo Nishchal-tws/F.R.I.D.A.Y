@@ -43,6 +43,10 @@ runtime/
 tmp/
 temp/
 
+# FRIDAY audit log (normally in the OS user data folder,
+# but never commit it if FRIDAY_DATA_DIR points inside the repo)
+audit.jsonl
+
 # Local model and audio artifacts
 models/
 *.gguf
