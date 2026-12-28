@@ -30,6 +30,53 @@ def _safe_path(ctx: ToolContext, relative_path: str) -> Path:
         raise ToolError("Path escapes the configured FRIDAY workspace.") from exc
     return candidate
 
+# Files whose contents must never be read, written, or searched by a tool.
+# ".env.example" and similar templates contain no real secrets and stay allowed.
+_SECRET_BASENAMES = {
+    ".env",
+    "credentials",
+    "credentials.json",
+    ".git-credentials",
+    "secrets.json",
+    "id_rsa",
+    "id_ed25519",
+    "id_ecdsa",
+    "id_dsa",
+}
+_SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".kdbx")
+_ENV_TEMPLATE_NAMES = {".env.example", ".env.sample", ".env.template", ".env.dist"}
+
+
+def is_secret_path(path: str | Path) -> bool:
+    """True when a workspace-relative path names a file that may hold secrets."""
+    name = Path(str(path)).name.lower()
+    if name in _ENV_TEMPLATE_NAMES:
+        return False
+    if name == ".env" or name.startswith(".env."):
+        return True
+    if name in _SECRET_BASENAMES:
+        return True
+    if name.startswith(("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")) and not name.endswith(".pub"):
+        return True
+    return name.endswith(_SECRET_SUFFIXES)
+
+
+def shell_environment() -> dict[str, str]:
+    """Environment passed to run_shell, with API keys and other secrets removed.
+
+    FRIDAY holds provider API keys (ANTHROPIC_API_KEY, OPENAI_API_KEY, ...) in its
+    own process environment. A shell command must never inherit them: a command
+    has no legitimate need to read FRIDAY's keys, and the model must not reach them.
+    """
+    sensitive_suffixes = ("_API_KEY", "_APIKEY", "_TOKEN", "_SECRET", "_PASSWORD", "_PASSWD", "_PIN")
+    scrubbed: dict[str, str] = {}
+    for key, value in os.environ.items():
+        upper = key.upper()
+        if upper in {"DB_URL", "DATABASE_URL"} or upper.endswith(sensitive_suffixes):
+            continue
+        scrubbed[key] = value
+    return scrubbed
+
 def list_files(ctx: ToolContext, path: str = ".") -> str:
     target = _safe_path(ctx, path)
     if not target.is_dir():
@@ -43,6 +90,8 @@ def list_files(ctx: ToolContext, path: str = ".") -> str:
     return "\n".join(rows[:500]) or "(empty)"
 
 def read_file(ctx: ToolContext, path: str) -> str:
+    if is_secret_path(path):
+        raise ToolError(f"Refusing to read secret file: {path}")
     target = _safe_path(ctx, path)
     if not target.is_file():
         raise ToolError(f"File does not exist: {path}")
@@ -56,6 +105,8 @@ def search_code(ctx: ToolContext, query: str) -> str:
     needle = query.lower()
     for path in ctx.workspace.rglob("*"):
         if not path.is_file() or any(p in ignored for p in path.parts):
+            continue
+        if is_secret_path(path.name):
             continue
         try:
             if path.stat().st_size > ctx.max_file_bytes:
@@ -81,6 +132,8 @@ def git_diff(ctx: ToolContext) -> str:
     return r.stdout[-20000:] or "(no diff)"
 
 def write_file(ctx: ToolContext, path: str, content: str) -> str:
+    if is_secret_path(path):
+        raise ToolError(f"Refusing to write secret file: {path}")
     target = _safe_path(ctx, path)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content, encoding="utf-8")
@@ -89,7 +142,7 @@ def write_file(ctx: ToolContext, path: str, content: str) -> str:
 def run_shell(ctx: ToolContext, command: str) -> str:
     r = subprocess.run(command, cwd=ctx.workspace, shell=True,
                        capture_output=True, text=True,
-                       timeout=ctx.shell_timeout_seconds, env=os.environ.copy())
+                       timeout=ctx.shell_timeout_seconds, env=shell_environment())
     output = (r.stdout + "\n" + r.stderr).strip()
     return f"exit_code={r.returncode}\n{output[-20000:]}"
 

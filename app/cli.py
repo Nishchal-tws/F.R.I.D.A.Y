@@ -12,10 +12,12 @@ class FRIDAYCLI:
     def __init__(self):
         self.agent = FridayAgent(approval_fn=self.approval_prompt)
 
-    async def approval_prompt(self, tool: str, arguments: dict) -> bool:
+    async def approval_prompt(
+        self, tool: str, arguments: dict, risk_level: str = "R1"
+    ) -> bool:
         """Ask the operator at the terminal. Anything but an explicit yes is no."""
         print("\n[FRIDAY APPROVAL REQUIRED]")
-        print(f"Tool: {tool}")
+        print(f"Tool: {tool}  Risk: {risk_level}")
         print(json.dumps(arguments, indent=2))
         # input() blocks; keep it off the event loop so the agent stays responsive.
         answer = await asyncio.to_thread(input, "\nApprove? [y/N]: ")
@@ -26,10 +28,12 @@ async def main():
     cli = FRIDAYCLI()
     state = cli.agent.state
     active = state.selector.active()
-    print("FRIDAY v0.1 online and ready to assist you")
+    print("FRIDAY is online and ready to assist you")
     print("Model:", f"{active.label} ({active.id}, provider={active.provider})")
     if active.is_local:
         print("Ollama:", state.config.ollama_base_url)
+    else:
+        print(f"NOTE: cloud model active — prompts, file contents and tool outputs are sent to {active.provider}.")
     print("Workspace:", cli.agent.context.workspace)
     print("Type '/models' to list models, '/model <id>' to switch, or 'exit' to quit.")
 

@@ -99,4 +99,7 @@ def test_run_shell_reports_exit_code_and_output(context):
 
 
 def test_run_shell_starts_in_the_workspace(context, workspace):
-    assert str(workspace) in run_shell(context, "pwd")
+    import os
+
+    command = "cd" if os.name == "nt" else "pwd"  # cmd.exe has no pwd
+    assert str(workspace) in run_shell(context, command)

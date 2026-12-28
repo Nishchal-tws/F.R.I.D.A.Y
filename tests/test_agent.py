@@ -16,7 +16,7 @@ from app.services.agent import MAX_HISTORY_MESSAGES, REQUIRES_APPROVAL, SYSTEM_P
 def approver(decision, log=None):
     """An approval_fn that always answers `decision` and records what it saw."""
 
-    async def approve(tool, arguments):
+    async def approve(tool, arguments, risk_level="R1"):
         if log is not None:
             log.append((tool, arguments))
         return decision

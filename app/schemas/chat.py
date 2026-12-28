@@ -18,6 +18,8 @@ class PendingApproval(BaseModel):
     id: str
     tool: str
     arguments: dict
+    # Risk level decided in code (R1/R2). R0 never waits; R3 is refused outright.
+    risk_level: str = "R1"
 
 
 class ApprovalDecision(BaseModel):

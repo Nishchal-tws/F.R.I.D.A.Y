@@ -14,15 +14,25 @@ import uuid
 from dataclasses import dataclass, field
 
 
+def _new_decision_future() -> asyncio.Future:
+    return asyncio.get_running_loop().create_future()
+
+
 @dataclass
 class ApprovalRequest:
     id: str
     tool: str
     arguments: dict
-    decision: asyncio.Future[bool] = field(repr=False)
+    risk_level: str = "R1"
+    decision: asyncio.Future[bool] = field(default_factory=_new_decision_future, repr=False)
 
     def as_dict(self) -> dict:
-        return {"id": self.id, "tool": self.tool, "arguments": self.arguments}
+        return {
+            "id": self.id,
+            "tool": self.tool,
+            "arguments": self.arguments,
+            "risk_level": self.risk_level,
+        }
 
 
 class ApprovalBroker:
@@ -32,12 +42,19 @@ class ApprovalBroker:
         self.timeout_seconds = timeout_seconds
         self._pending: dict[str, ApprovalRequest] = {}
 
-    def open(self, tool: str, arguments: dict) -> ApprovalRequest:
+    def open(
+        self,
+        tool: str,
+        arguments: dict,
+        *,
+        risk_level: str = "R1",
+    ) -> ApprovalRequest:
         """Register a request and return it so a transport can announce it."""
         request = ApprovalRequest(
             id=uuid.uuid4().hex[:12],
             tool=tool,
             arguments=arguments,
+            risk_level=risk_level,
             decision=asyncio.get_running_loop().create_future(),
         )
         self._pending[request.id] = request
@@ -62,7 +79,7 @@ class ApprovalBroker:
         request = self._pending.get(request_id)
         if request is None or request.decision.done():
             return False
-        request.decision.set_result(approved)
+        request.decision.set_result(bool(approved))
         return True
 
     def pending(self) -> list[dict]:

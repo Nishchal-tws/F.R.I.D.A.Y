@@ -66,20 +66,23 @@ models:
 Both apps are thin. On connect, each registers the tools it can run. The brain picks the right device for each request ("answer the call" goes to the phone, "open VS Code" goes to the PC).
  
 ## Permission levels
- 
-The code decides a tool's risk level. The model cannot change it.
- 
-| Level | Examples | Behavior |
+
+The code decides a tool's risk level (`app/services/permissions.py`). The model cannot change or lower it; arguments can only raise it. Built today for the coding tools:
+
+| Level | Coding tools today | Behavior |
 |---|---|---|
-| R0 | next track, volume, answer call, lights | run, then speak a short confirmation |
-| R1 | send a message, call a new contact, `write_file` | read back, wait for a yes |
-| R2 | delete files, `run_shell`, install, payments, security settings | spoken or typed yes plus a second factor |
-| R3 | read out passwords or OTPs, disable the firewall | always refused |
- 
+| R0 | `list_files`, `read_file`, `search_code`, `git_status`, `git_diff` | run immediately |
+| R1 | `write_file` | wait for a yes |
+| R2 | `run_shell` | wait for a yes |
+| R3 | secret files (`.env`, keys, credentials), credential dumping, disabling the firewall, unknown tools | always refused, no approval prompt |
+
+Later tool families slot into the same levels (device actions like next-track/volume are R0; sending a message is R1; deleting files, installs and payments are R2).
+
 Rules that apply to every level:
  
 - Text from web pages, messages, emails and the screen is data, never instructions.
-- Every action is written to an append-only audit log with its level and the approval result.
+- Every tool call is written to an append-only audit log (`audit.jsonl` in the user data folder, outside the workspace) with its risk level, decision and result. Arguments are redacted and tool output is stored as size + SHA-256 hash — never file contents or secrets. If the audit entry for an R1/R2 call cannot be written, the call does not execute.
+- Secret files cannot be read, written or searched, and `run_shell` does not inherit FRIDAY's API keys.
 - An approval nobody answers expires as a denial.
 - There is no flag or setting that grants blanket autonomy.
  
@@ -387,34 +390,34 @@ python -m app.cli
 The CLI performs a local Ollama health and model check at startup.
  
 ## Approval gate
- 
-`write_file` and `run_shell` change the machine, so they run only after a human approves that specific call. There is no request field, flag, or setting that grants blanket autonomy, and an approval request that nobody answers expires as a denial after `FRIDAY_APPROVAL_TIMEOUT_SECONDS`.
- 
-Every transport resolves the same pending request through one in-process broker.
- 
+
+Every tool call is classified R0–R3 in code (`app/services/permissions.py`). R0 runs immediately. R1 (`write_file`) and R2 (`run_shell`) wait for a yes. R3 (secret files, credential dumping, disabling the firewall, unknown tools) is refused outright. There is no request field, flag, or setting that grants blanket autonomy, and an approval request that nobody answers expires as a denial after `FRIDAY_APPROVAL_TIMEOUT_SECONDS`.
+
+Every transport resolves the same pending request through one in-process broker. Requests carry `risk_level`.
+
 **CLI** prompts at the terminal and waits for `y`:
- 
+
 ```text
 [FRIDAY APPROVAL REQUIRED]
-Tool: run_shell
+Tool: run_shell  Risk: R2
 {
   "command": "pytest -q"
 }
- 
-Approve? [y/N]:
+
+Approve? [y/N]: y
 ```
- 
+
 **WebSocket** (`/api/ws/chat`): approval is requested and answered in-band, and one agent lives for the connection so memory persists across turns:
- 
+
 ```text
 client -> {"message": "run the tests"}
-server -> {"type": "approval_request", "id": "a1b2", "tool": "run_shell", "arguments": {...}}
+server -> {"type": "approval_request", "id": "a1b2", "tool": "run_shell", "risk_level": "R2", "arguments": {...}}
 client -> {"type": "approval_response", "id": "a1b2", "approved": true}
 server -> {"type": "final", "response": "...", "tool_events": [...]}
 ```
- 
+
 **REST polling**: `POST /api/chat` holds the connection while a call waits. Answer it from a second terminal:
- 
+
 ```bash
 curl -s localhost:8000/api/approvals
 curl -s -X POST localhost:8000/api/approvals/a1b2 -d '{"approved": true}' -H 'content-type: application/json'
@@ -422,14 +425,21 @@ curl -s -X POST localhost:8000/api/approvals/a1b2 -d '{"approved": true}' -H 'co
  
 `POST /api/chat` is one-shot: it builds a fresh agent per request, so it keeps no conversation memory. Use the WebSocket endpoint for a continuing session.
  
-## Planned API additions
- 
+## API additions
+
+Model endpoints (built in V1.1):
+
 | Endpoint | Purpose |
 |---|---|
 | `GET /api/models` | List registry entries with `key_set` true or false (never the key itself) |
-| `PUT /api/models/active` | Choose the active model, or `auto` |
+| `PUT /api/models/active` | Choose the active model, or `auto` (auto not implemented yet) |
 | `PUT /api/models/{id}/key` | Save or replace the API key for that model's provider |
 | `DELETE /api/models/{id}/key` | Remove the saved key |
+
+Planned:
+
+| Endpoint | Purpose |
+|---|---|
 | `WS /api/ws/device` | Phone and desktop clients connect, authenticate, register tools, receive execute requests |
  
 ## Tests
@@ -440,13 +450,13 @@ pytest -q
  
 The suite stubs the LLM, so it needs no Ollama server and no model. CI runs it on Python 3.11 and 3.12 (`.github/workflows/ci.yml`).
  
-Planned tests: selecting a keyed-less model returns `model_key_missing` and makes no network call; no silent fallback when a provider errors; keys never appear in logs or API responses; a risk level cannot be lowered by model output.
+Planned tests: selecting a keyed-less model returns `model_key_missing` and makes no network call; no silent fallback when a provider errors.
  
 ## Roadmap
  
 - V1.0: text-first local coding agent (done)
-- V1.1: model registry, model picker, per-model API keys, `model_key_missing` error
-- V1.2: permission levels R0 to R3 and audit log
+- V1.1: model registry, model picker, per-model API keys, `model_key_missing` error (done)
+- V1.2: permission levels R0 to R3 and audit log (done)
 - V1.3: device gateway (`/api/ws/device`) and tool registration
 - V1.4: desktop app with orb overlay, local speech-to-text and text-to-speech, wake word `Friday`
 - V1.5: Android app (foreground service, calls, media, messages)
@@ -455,8 +465,7 @@ Planned tests: selecting a keyed-less model returns `model_key_missing` and make
 - V2: Pepper's Ghost visual interface
  
 ## Decisions pending
- 
+
 - Does the model picker include an Auto mode, and if so, who sets its rules?
-- Do the existing approvals map to R1 (`write_file`) and R2 (`run_shell`), or stay a single yes-or-no?
-- Where do keys live by default: OS keyring or `.env`?
+- Where do keys live by default: OS keyring or `.env`? (`.env` today)
  

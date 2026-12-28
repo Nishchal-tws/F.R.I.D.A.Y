@@ -3,7 +3,6 @@ import asyncio
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
 from app.core.config import model_settings
-from app.llm.client import OllamaClient
 from app.llm.state.state_manager import get_state_manager
 from app.schemas.chat import (
     ApprovalDecision,
@@ -29,27 +28,26 @@ def health():
 
 @router.get("/local-status")
 async def local_status():
-    """Show whether the local Ollama server is reachable and the configured model is installed."""
-    # The live config, so a model changed via update_client_params() is what gets reported
-    config = get_state_manager().config
-    client = OllamaClient(config)
-    try:
-        data = await client.health()
-    except Exception as exc:
-        return {
-            "local_only": True,
-            "ollama_reachable": False,
-            "model": config.ollama_model,
-            "error": str(exc),
-        }
-
-    names = {item.get("name") for item in data.get("models", [])}
-    return {
-        "local_only": True,
-        "ollama_reachable": True,
-        "model": config.ollama_model,
-        "model_installed": config.ollama_model in names,
+    """Report the active provider: reachability, model, and key status (never the key)."""
+    state = get_state_manager()
+    entry = state.selector.active()
+    base = {
+        "provider": entry.provider,
+        "model": entry.id,
+        "model_name": entry.model_name,
+        "local_only": entry.is_local,
+        "key_set": state.selector.has_key_for(entry.id),
     }
+    try:
+        data = await state.client.health()
+    except Exception as exc:
+        return {**base, "reachable": False, "ollama_reachable": False, "error": str(exc)}
+
+    result = {**base, "reachable": True, "ollama_reachable": entry.is_local}
+    if entry.is_local:
+        names = {item.get("name") for item in data.get("models", [])}
+        result["model_installed"] = state.config.ollama_model in names
+    return result
 
 
 @router.get("/approvals", response_model=list[PendingApproval])
@@ -79,8 +77,9 @@ async def chat(request: ChatRequest):
     it. Unanswered requests expire as denials after FRIDAY_APPROVAL_TIMEOUT_SECONDS.
     """
 
-    async def approve(tool: str, arguments: dict) -> bool:
-        return await broker.wait(broker.open(tool, arguments).id)
+    async def approve(tool: str, arguments: dict, risk_level: str = "R1") -> bool:
+        request = broker.open(tool, arguments, risk_level=risk_level)
+        return await broker.wait(request.id)
 
     agent = FridayAgent(approval_fn=approve)
     try:
@@ -108,8 +107,8 @@ async def ws_chat(websocket: WebSocket):
     inbox: asyncio.Queue = asyncio.Queue()
     disconnected = asyncio.Event()
 
-    async def approve(tool: str, arguments: dict) -> bool:
-        request = broker.open(tool, arguments)
+    async def approve(tool: str, arguments: dict, risk_level: str = "R1") -> bool:
+        request = broker.open(tool, arguments, risk_level=risk_level)
         try:
             await websocket.send_json(
                 {"type": "approval_request", **request.as_dict()}

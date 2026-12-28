@@ -34,11 +34,11 @@ def test_health(client):
     assert client.get("/api/health").json() == {"status": "ok"}
 
 
-def test_local_status_reports_an_unreachable_ollama(client, monkeypatch):
-    async def unreachable(self):
+def test_local_status_reports_an_unreachable_ollama(client, monkeypatch, state):
+    async def unreachable():
         raise ConnectionError("All connection attempts failed")
 
-    monkeypatch.setattr(routes.OllamaClient, "health", unreachable)
+    monkeypatch.setattr(state.client, "health", unreachable)
 
     body = client.get("/api/local-status").json()
 
