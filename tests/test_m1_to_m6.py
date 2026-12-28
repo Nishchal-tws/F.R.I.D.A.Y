@@ -97,6 +97,8 @@ def test_m2_detect_dev_commands_and_run_tests(context, workspace):
 # --- M4: Git operations & risk checks ---
 
 def test_m4_git_read_and_write_tools(context, git_workspace):
+    subprocess.run(["git", "config", "user.name", "FRIDAY Test"], cwd=git_workspace, check=True)
+    subprocess.run(["git", "config", "user.email", "friday@example.com"], cwd=git_workspace, check=True)
     (git_workspace / "feature.py").write_text("x = 1\n", encoding="utf-8")
     git_stage(context, "feature.py")
     commit_out = git_commit(context, "add feature")
