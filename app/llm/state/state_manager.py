@@ -31,8 +31,21 @@ class ModelStateManager:
         self.registry = registry or ModelRegistry.default()
         self.key_store = key_store or EnvKeyStore()
         self.selector = ModelSelector(self.registry, self.key_store, self.config)
+        self._restore_active_model()
         self.client: LLMProvider = self.init_client()
         self.memory = self.init_memory(memory)
+
+    def _restore_active_model(self) -> None:
+        """Restore the persisted active_model if it exists and has a key; otherwise stay on default."""
+        target = self.config.active_model
+        if not target or target == self.registry.active().id:
+            return
+        try:
+            self.selector.set_active(target)
+        except (KeyError, Exception) as exc:
+            logging.warning(
+                f"Could not restore persisted active_model '{target}' ({exc}); using '{self.registry.active().id}'."
+            )
 
     def load_config(self) -> ModelSettings:
         
@@ -60,9 +73,13 @@ class ModelStateManager:
         return self.selector.resolve()
 
     def set_active_model(self, model_id: str) -> ModelEntry:
-        """Switch the active model after verifying its API key (if required)."""
+        """Switch the active model after verifying its API key (if required), and persist the choice."""
         entry = self.selector.set_active(model_id)
+        self.config = self.config.model_copy(update={"active_model": entry.id})
+        self.selector.settings = self.config
         self.client = self.selector.resolve()
+        if self.config_path:
+            self.save_config()
         logging.info(f"Active model switched to {entry.id} ({entry.provider})")
         return entry
 

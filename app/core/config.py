@@ -14,6 +14,7 @@ class ModelSettings(BaseSettings):
     workspace: Path
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen2.5:7b-instruct"
+    active_model: str = "local-qwen"
     max_file_bytes: int = 200_000
     shell_timeout_seconds: int = 120
     max_tool_iterations: int = 10
