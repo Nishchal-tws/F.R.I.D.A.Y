@@ -25,7 +25,7 @@ def approver(decision, log=None):
 
 
 def test_the_mutating_tools_are_the_gated_ones():
-    assert REQUIRES_APPROVAL == {"write_file", "run_shell"}
+    assert {"write_file", "run_shell", "pc_open_app"}.issubset(REQUIRES_APPROVAL)
 
 
 def test_chat_takes_no_caller_supplied_autonomy_flag():

@@ -17,6 +17,7 @@ from app.services.permissions import (
 )
 from app.tools.registry import (
     TOOL_DEFINITIONS,
+    select_tools_for_message,
     TOOL_FUNCTIONS,
     ToolContext,
     ToolError,
@@ -276,31 +277,17 @@ class FridayAgent:
         return output
 
     async def _run_shell(self, arguments: dict) -> str:
-        """Run the approved shell command without blocking the event loop; cancel kills it."""
+        """Run the approved shell command without blocking the event loop; cancel kills the tree."""
+        from app.tools.process_runner import run_command_async
+
         command = str(arguments.get("command", ""))
-        process = await asyncio.create_subprocess_shell(
+        return await run_command_async(
             command,
-            cwd=str(self.context.workspace),
+            cwd=self.context.workspace,
+            timeout=self.context.shell_timeout_seconds,
             env=shell_environment(),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            shell=True,
         )
-        try:
-            stdout, stderr = await asyncio.wait_for(
-                process.communicate(), timeout=self.context.shell_timeout_seconds
-            )
-        except asyncio.TimeoutError:
-            process.kill()
-            await process.wait()
-            return "exit_code=124\nCommand timed out."
-        except asyncio.CancelledError:
-            process.kill()
-            await process.wait()
-            raise
-        output = (stdout + b"\n" + stderr).decode("utf-8", errors="replace").strip()
-        if len(output) > 20000:
-            output = output[-20000:]
-        return f"exit_code={process.returncode}\n{output}"
 
     async def chat(self, user_message: str) -> str:
         self.tool_events = []
@@ -340,8 +327,9 @@ class FridayAgent:
                 response = self._normalize_reply(result).text
                 return self._finish_turn(user_message, response)
 
+        active_tools = select_tools_for_message(user_message)
         for _ in range(self.state.config.max_tool_iterations):
-            result = await self.llm.chat(messages, tools=TOOL_DEFINITIONS)
+            result = await self.llm.chat(messages, tools=active_tools)
             reply = self._normalize_reply(result)
             if not reply.tool_calls:
                 return self._finish_turn(user_message, reply.text)

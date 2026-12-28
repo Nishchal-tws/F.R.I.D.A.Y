@@ -43,13 +43,55 @@ class PermissionDecision:
 
 
 BASE_RISK: dict[str, RiskLevel] = {
+    # M1: Repo inspection
     "list_files": RiskLevel.R0,
     "read_file": RiskLevel.R0,
     "search_code": RiskLevel.R0,
+    "repo_overview": RiskLevel.R0,
+    "detect_stack": RiskLevel.R0,
+    # M3: File mutations
+    "write_file": RiskLevel.R1,
+    "create_file": RiskLevel.R1,
+    "edit_file": RiskLevel.R1,
+    "rename_file": RiskLevel.R1,
+    "delete_file": RiskLevel.R2,
+    # M2: Dev commands & processes
+    "run_shell": RiskLevel.R2,
+    "detect_dev_commands": RiskLevel.R0,
+    "run_tests": RiskLevel.R2,
+    "run_lint": RiskLevel.R2,
+    "run_build": RiskLevel.R2,
+    "list_dev_processes": RiskLevel.R0,
+    # M4: Git
     "git_status": RiskLevel.R0,
     "git_diff": RiskLevel.R0,
-    "write_file": RiskLevel.R1,
-    "run_shell": RiskLevel.R2,
+    "git_log": RiskLevel.R0,
+    "git_show": RiskLevel.R0,
+    "git_branches": RiskLevel.R0,
+    "git_blame": RiskLevel.R0,
+    "git_stage": RiskLevel.R1,
+    "git_commit": RiskLevel.R1,
+    "git_checkout": RiskLevel.R1,
+    "git_push": RiskLevel.R2,
+    "git_pull": RiskLevel.R2,
+    "git_merge": RiskLevel.R2,
+    "git_rebase": RiskLevel.R2,
+    "git_reset": RiskLevel.R2,
+    # M6: Repository indexing
+    "index_workspace": RiskLevel.R0,
+    "search_index": RiskLevel.R0,
+    # M5: GitHub
+    "gh_repo_info": RiskLevel.R0,
+    "gh_list_issues": RiskLevel.R0,
+    "gh_get_issue": RiskLevel.R0,
+    "gh_list_prs": RiskLevel.R0,
+    "gh_get_pr": RiskLevel.R0,
+    "gh_list_runs": RiskLevel.R0,
+    "gh_create_issue": RiskLevel.R2,
+    "gh_comment_issue": RiskLevel.R2,
+    "gh_create_pr": RiskLevel.R2,
+    "gh_review_pr": RiskLevel.R2,
+    # PC worker
     "pc_list_processes": RiskLevel.R0,
     "pc_list_windows": RiskLevel.R0,
     "pc_list_apps": RiskLevel.R0,
@@ -105,14 +147,22 @@ def classify(tool: str, arguments: dict) -> PermissionDecision:
 
     level = BASE_RISK[tool]
 
-    if tool in ("read_file", "write_file"):
+    if tool in ("read_file", "write_file", "create_file", "edit_file", "delete_file", "git_blame"):
         path = str(arguments.get("path", ""))
         if path and is_secret_path(path):
             return PermissionDecision(
                 tool, RiskLevel.R3, "refuse", f"Access to secret file '{path}' is never allowed."
             )
 
-    if tool == "run_shell":
+    if tool == "rename_file":
+        for key in ("source", "destination"):
+            path = str(arguments.get(key, ""))
+            if path and is_secret_path(path):
+                return PermissionDecision(
+                    tool, RiskLevel.R3, "refuse", f"Access to secret file '{path}' is never allowed."
+                )
+
+    if tool in ("run_shell", "run_tests", "run_lint", "run_build"):
         reason = _shell_refusal_reason(str(arguments.get("command", "")))
         if reason:
             return PermissionDecision(tool, RiskLevel.R3, "refuse", f"Refused (R3): {reason}.")
@@ -120,6 +170,10 @@ def classify(tool: str, arguments: dict) -> PermissionDecision:
     if level == RiskLevel.R0:
         return PermissionDecision(tool, level, "allow", "Read-only tool.")
     if level == RiskLevel.R1:
-        reason = "Launches an application; needs a human yes." if tool == "pc_open_app" else "Writes a file; needs a human yes."
+        reason = "Launches an application; needs a human yes." if tool == "pc_open_app" else "Reversible local change; needs a human yes."
         return PermissionDecision(tool, level, "approve", reason)
-    return PermissionDecision(tool, level, "approve", "Runs a shell command; needs a human yes.")
+    if tool == "git_push" and arguments.get("force"):
+        return PermissionDecision(tool, level, "approve", "WARNING: force-push rewrites remote history; needs a human yes.")
+    if tool == "git_reset" and str(arguments.get("mode", "")).lower() == "hard":
+        return PermissionDecision(tool, level, "approve", "WARNING: hard reset discards uncommitted work; needs a human yes.")
+    return PermissionDecision(tool, level, "approve", "High-impact action; needs a human yes.")

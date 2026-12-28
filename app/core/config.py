@@ -25,7 +25,7 @@ class ModelSettings(BaseSettings):
     
     # Samplers
     temperature: float = 0.7
-    num_ctx: int = 2048
+    num_ctx: int = 8192
     top_p: float = 0.9
     top_k: int = 40
     min_p: float = 0.0

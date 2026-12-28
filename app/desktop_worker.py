@@ -180,9 +180,10 @@ async def _serve(url: str, device_id: str) -> None:
                 if name == "pc_open_app" and not isinstance(arguments.get("app_id"), str):
                     raise ValueError("pc_open_app requires a string app_id.")
                 if name == "pc_open_app":
-                    # Launch synchronously at the last possible moment. If run
-                    # in a worker thread, task cancellation could leave that
-                    # thread free to launch the app after FRIDAY had stopped.
+                    # Pre-warm the catalog off the event loop so a stale cache
+                    # never stalls pings or cancel messages, then launch synchronously
+                    # at the last possible moment so cancellation stops the launch.
+                    await asyncio.to_thread(list_apps)
                     output = execute_tool(name, arguments)
                 else:
                     output = await asyncio.to_thread(execute_tool, name, arguments)
@@ -239,6 +240,8 @@ async def run(url: str, device_id: str) -> None:
     while True:
         try:
             await _serve(url, device_id)
+            print("FRIDAY PC worker disconnected cleanly. Retrying in 3 seconds.", file=sys.stderr)
+            await asyncio.sleep(3)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
