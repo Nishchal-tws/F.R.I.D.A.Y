@@ -50,6 +50,10 @@ BASE_RISK: dict[str, RiskLevel] = {
     "git_diff": RiskLevel.R0,
     "write_file": RiskLevel.R1,
     "run_shell": RiskLevel.R2,
+    "pc_list_processes": RiskLevel.R0,
+    "pc_list_windows": RiskLevel.R0,
+    "pc_list_apps": RiskLevel.R0,
+    "pc_open_app": RiskLevel.R1,
 }
 
 # Tools that change the machine and always need a human decision (R1 or R2).
@@ -116,5 +120,6 @@ def classify(tool: str, arguments: dict) -> PermissionDecision:
     if level == RiskLevel.R0:
         return PermissionDecision(tool, level, "allow", "Read-only tool.")
     if level == RiskLevel.R1:
-        return PermissionDecision(tool, level, "approve", "Writes a file; needs a human yes.")
+        reason = "Launches an application; needs a human yes." if tool == "pc_open_app" else "Writes a file; needs a human yes."
+        return PermissionDecision(tool, level, "approve", reason)
     return PermissionDecision(tool, level, "approve", "Runs a shell command; needs a human yes.")

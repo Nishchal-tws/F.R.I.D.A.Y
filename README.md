@@ -2,7 +2,7 @@
  
 Private AI assistant for your PC and your phone. One brain decides what to do and which device does it. A desktop app controls the PC, an Android app controls the phone, and you choose which model does the thinking.
  
-> Status: V1 (text-first local coding agent) is built. Everything marked **Planned** below is a requirement under discussion, not code that exists yet.
+> Status: V1.2 (text-first local coding agent) is built. The local PC worker described below is the first V1.3 backend slice. Other items marked **Planned** remain requirements under discussion, not code that exists yet.
  
 ## Privacy model
  
@@ -71,8 +71,8 @@ The code decides a tool's risk level (`app/services/permissions.py`). The model 
 
 | Level | Coding tools today | Behavior |
 |---|---|---|
-| R0 | `list_files`, `read_file`, `search_code`, `git_status`, `git_diff` | run immediately |
-| R1 | `write_file` | wait for a yes |
+| R0 | `list_files`, `read_file`, `search_code`, `git_status`, `git_diff`, `pc_list_processes`, `pc_list_windows`, `pc_list_apps` | run immediately |
+| R1 | `write_file`, `pc_open_app` | wait for a yes |
 | R2 | `run_shell` | wait for a yes |
 | R3 | secret files (`.env`, keys, credentials), credential dumping, disabling the firewall, unknown tools | always refused, no approval prompt |
 
@@ -388,6 +388,21 @@ python -m app.cli
 ```
  
 The CLI performs a local Ollama health and model check at startup.
+
+### Local PC worker (first backend slice)
+
+Start the API in one terminal, then start the worker from the same Windows user session in another:
+
+```powershell
+fastapi dev app/main.py
+python -m app.desktop_worker
+```
+
+The worker authenticates to the loopback-only `/api/ws/device` channel and registers its PC capabilities. Check `GET /api/devices` to see whether it is connected. It can list processes and visible windows, discover apps and browsers registered in the current Windows Start Menu app catalog, and launch a discovered app by its returned ID. The worker is a command-line process for now; it is not a background Windows service.
+
+The API must stay bound to loopback (`127.0.0.1`) while this worker is connected. Windows catalog discovery covers apps exposed through `Get-StartApps`, including registered browsers. Portable apps and installed programs missing from the Start Menu catalog are not discovered yet. Opening a discovered app goes through FRIDAY's normal approval flow. A WebSocket chat client can stop its active turn by sending `{"type":"cancel"}`. Cancellation stops the server-side wait and asks the worker to cancel, although an already-started Windows process launch may still finish.
+
+The ASGI app also rejects non-loopback client addresses, non-loopback Host headers, and browser requests with a non-loopback Origin. This applies to the API and WebSocket endpoints, including chat and approvals. Keep the server local while PC control is enabled. Other processes running as your Windows user can still reach the loopback API.
  
 ## Approval gate
 
@@ -440,7 +455,8 @@ Planned:
 
 | Endpoint | Purpose |
 |---|---|
-| `WS /api/ws/device` | Phone and desktop clients connect, authenticate, register tools, receive execute requests |
+| `GET /api/devices` | List connected local workers and their granted capabilities |
+| `WS /api/ws/device` | Authenticated local desktop worker channel for typed tool requests |
  
 ## Tests
  
@@ -457,7 +473,7 @@ Planned tests: selecting a keyed-less model returns `model_key_missing` and make
 - V1.0: text-first local coding agent (done)
 - V1.1: model registry, model picker, per-model API keys, `model_key_missing` error (done)
 - V1.2: permission levels R0 to R3 and audit log (done)
-- V1.3: device gateway (`/api/ws/device`) and tool registration
+- V1.3: local Windows device gateway and initial process/window/app tools (first slice built)
 - V1.4: desktop app with orb overlay, local speech-to-text and text-to-speech, wake word `Friday`
 - V1.5: Android app (foreground service, calls, media, messages)
 - V1.6: Home Assistant and room tools
@@ -468,4 +484,3 @@ Planned tests: selecting a keyed-less model returns `model_key_missing` and make
 
 - Does the model picker include an Auto mode, and if so, who sets its rules?
 - Where do keys live by default: OS keyring or `.env`? (`.env` today)
- 

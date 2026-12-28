@@ -1,3 +1,4 @@
+import asyncio
 import inspect
 import json
 import logging
@@ -14,7 +15,14 @@ from app.services.permissions import (
     RiskLevel,
     classify,
 )
-from app.tools.registry import TOOL_DEFINITIONS, TOOL_FUNCTIONS, ToolContext, ToolError
+from app.tools.registry import (
+    TOOL_DEFINITIONS,
+    TOOL_FUNCTIONS,
+    ToolContext,
+    ToolError,
+    shell_environment,
+)
+from app.services.devices import PC_TOOL_NAMES, get_device_hub
 
 logger = logging.getLogger(__name__)
 
@@ -205,8 +213,9 @@ class FridayAgent:
         arguments = arguments or {}
         decision = classify(name, arguments)
         tool_fn = TOOL_FUNCTIONS.get(name)
+        is_pc_tool = name in PC_TOOL_NAMES
 
-        if tool_fn is None:
+        if tool_fn is None and not is_pc_tool:
             self._audit(tool=name, decision_obj=decision, decision="refused", status="refused",
                         arguments=arguments, tool_call_id=tool_call_id, detail="unknown tool")
             return f"Unknown tool: {name}"
@@ -217,7 +226,12 @@ class FridayAgent:
             return f"Action refused (R3): {decision.reason}"
 
         if decision.requires_approval:
-            approved = await self._approve(name, arguments, str(decision.risk_level))
+            try:
+                approved = await self._approve(name, arguments, str(decision.risk_level))
+            except asyncio.CancelledError:
+                self._audit(tool=name, decision_obj=decision, decision="cancelled", status="cancelled",
+                            arguments=arguments, tool_call_id=tool_call_id, detail="cancelled while awaiting approval")
+                raise
             if not approved:
                 self._audit(tool=name, decision_obj=decision, decision="denied", status="denied",
                             arguments=arguments, tool_call_id=tool_call_id, detail="not_approved")
@@ -228,9 +242,25 @@ class FridayAgent:
                 return "Action denied: audit log unavailable, so the tool call was not executed."
 
         try:
-            output = tool_fn(self.context, **arguments)
+            if is_pc_tool:
+                output = await get_device_hub().execute(name, arguments)
+            elif name == "run_shell":
+                output = await self._run_shell(arguments)
+            else:
+                output = await asyncio.to_thread(tool_fn, self.context, **arguments)
             status_word = "executed"
-        except (ToolError, OSError, TimeoutError, ValueError, TypeError) as exc:
+        except asyncio.CancelledError:
+            self._audit(
+                tool=name,
+                decision_obj=decision,
+                decision="approved" if decision.requires_approval else "allowed",
+                status="cancelled",
+                arguments=arguments,
+                tool_call_id=tool_call_id,
+                detail="turn cancelled during execution",
+            )
+            raise
+        except (ToolError, OSError, TimeoutError, ValueError, TypeError, RuntimeError) as exc:
             output = f"Tool error: {exc}"
             status_word = "failed"
 
@@ -244,6 +274,33 @@ class FridayAgent:
             output=output,
         )
         return output
+
+    async def _run_shell(self, arguments: dict) -> str:
+        """Run the approved shell command without blocking the event loop; cancel kills it."""
+        command = str(arguments.get("command", ""))
+        process = await asyncio.create_subprocess_shell(
+            command,
+            cwd=str(self.context.workspace),
+            env=shell_environment(),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            stdout, stderr = await asyncio.wait_for(
+                process.communicate(), timeout=self.context.shell_timeout_seconds
+            )
+        except asyncio.TimeoutError:
+            process.kill()
+            await process.wait()
+            return "exit_code=124\nCommand timed out."
+        except asyncio.CancelledError:
+            process.kill()
+            await process.wait()
+            raise
+        output = (stdout + b"\n" + stderr).decode("utf-8", errors="replace").strip()
+        if len(output) > 20000:
+            output = output[-20000:]
+        return f"exit_code={process.returncode}\n{output}"
 
     async def chat(self, user_message: str) -> str:
         self.tool_events = []

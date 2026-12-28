@@ -14,16 +14,37 @@ from app.main import app
 
 @pytest.fixture
 def client():
-    return TestClient(app)
+    return TestClient(
+        app,
+        client=("127.0.0.1", 12345),
+        base_url="http://127.0.0.1",
+        headers={"host": "127.0.0.1"},
+    )
 
 
 @pytest.fixture
 async def async_client():
     """A client that can hold one request open while another answers it."""
     async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://friday.test"
+        transport=ASGITransport(app=app, client=("127.0.0.1", 12345)),
+        base_url="http://127.0.0.1",
     ) as ac:
         yield ac
+
+
+def test_remote_clients_cannot_reach_the_control_plane():
+    remote = TestClient(app, client=("192.0.2.25", 45678), base_url="http://127.0.0.1")
+
+    response = remote.post("/api/chat", json={"message": "open a browser"})
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "FRIDAY accepts local connections only"
+
+
+def test_non_local_browser_origin_is_rejected(client):
+    response = client.get("/api/devices", headers={"origin": "https://example.com"})
+
+    assert response.status_code == 403
 
 
 def test_root_reports_the_service(client):

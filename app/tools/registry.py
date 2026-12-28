@@ -154,6 +154,10 @@ TOOL_DEFINITIONS = [
     {"type":"function","function":{"name":"git_diff","description":"Get current git diff.","parameters":{"type":"object","properties":{}}}},
     {"type":"function","function":{"name":"write_file","description":"Write or replace a file inside the workspace.","parameters":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}}},
     {"type":"function","function":{"name":"run_shell","description":"Run a development command in the workspace.","parameters":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}}},
+    {"type":"function","function":{"name":"pc_list_processes","description":"List process names and process IDs from the connected Windows PC worker.","parameters":{"type":"object","properties":{}}}},
+    {"type":"function","function":{"name":"pc_list_windows","description":"List visible application windows from the connected Windows PC worker.","parameters":{"type":"object","properties":{}}}},
+    {"type":"function","function":{"name":"pc_list_apps","description":"Discover apps registered in the connected Windows user's Start Menu app catalog, including installed browsers that are registered there. Returns app names and exact app IDs for pc_open_app.","parameters":{"type":"object","properties":{}}}},
+    {"type":"function","function":{"name":"pc_open_app","description":"Open an app by an exact app_id returned from pc_list_apps. App launches require user approval.","parameters":{"type":"object","properties":{"app_id":{"type":"string"}},"required":["app_id"]}}},
 ]
 
 TOOL_FUNCTIONS = {
