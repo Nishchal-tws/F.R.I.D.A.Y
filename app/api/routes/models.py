@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.llm.providers.base import ModelKeyMissing
 from app.llm.state.state_manager import get_state_manager
@@ -8,8 +8,13 @@ from app.schemas.models import (
     SetActiveModelRequest,
     SetKeyRequest,
 )
+from app.services.auth import require_auth
 
-router = APIRouter(prefix="/api/models", tags=["models"])
+router = APIRouter(
+    prefix="/api/models",
+    tags=["models"],
+    dependencies=[Depends(require_auth)],
+)
 
 
 def _to_model_out(entry, *, active_id: str, key_set: bool) -> ModelOut:

@@ -12,22 +12,34 @@ from app.llm.memory.schema import WorkingMemory
 from app.main import app
 
 
+def _make_auth_token() -> str:
+    from app.services.auth import get_auth_service
+
+    svc = get_auth_service()
+    if svc.is_setup_complete():
+        return svc.login("owner@friday.local", "test-password-123", "pytest")["token"]
+    return svc.signup("owner@friday.local", "test-password-123", "pytest")["token"]
+
+
 @pytest.fixture
 def client():
+    token = _make_auth_token()
     return TestClient(
         app,
         client=("127.0.0.1", 12345),
         base_url="http://127.0.0.1",
-        headers={"host": "127.0.0.1"},
+        headers={"host": "127.0.0.1", "authorization": f"Bearer {token}"},
     )
 
 
 @pytest.fixture
 async def async_client():
     """A client that can hold one request open while another answers it."""
+    token = _make_auth_token()
     async with AsyncClient(
         transport=ASGITransport(app=app, client=("127.0.0.1", 12345)),
         base_url="http://127.0.0.1",
+        headers={"host": "127.0.0.1", "authorization": f"Bearer {token}"},
     ) as ac:
         yield ac
 
@@ -185,7 +197,9 @@ def test_websocket_approval_writes_the_file(client, scripted_llm, workspace):
         request = ws.receive_json()
         assert request["type"] == "approval_request"
         assert request["tool"] == "write_file"
-        assert request["arguments"] == {"path": "ws.txt", "content": "via socket"}
+        assert request["arguments"]["path"] == "ws.txt"
+        assert request["arguments"]["content"] == "via socket"
+        assert "+via socket" in request["arguments"]["diff_preview"]
 
         ws.send_json(
             {"type": "approval_response", "id": request["id"], "approved": True}

@@ -128,6 +128,28 @@ def test_m4_git_risk_warnings():
     assert "discards" in d_hard.reason.lower()
 
 
+def test_m4_git_security_hardening(context, git_workspace):
+    with pytest.raises(ToolError):
+        git_show(context, "--output=pwned.txt")
+    with pytest.raises(ToolError):
+        git_checkout(context, ".")
+    (git_workspace / ".env").write_text("API_KEY=secret\n", encoding="utf-8")
+    with pytest.raises(ToolError):
+        git_stage(context, ".")
+
+
+def test_m3_preview_file_change_before_execution(context, workspace):
+    from app.tools.files import preview_file_change
+
+    (workspace / "sample.py").write_text("a = 1\n", encoding="utf-8")
+    diff = preview_file_change(context, "edit_file", {"path": "sample.py", "old_text": "a = 1", "new_text": "a = 2"})
+    assert diff is not None
+    assert "-a = 1" in diff
+    assert "+a = 2" in diff
+    # File itself was not modified yet
+    assert (workspace / "sample.py").read_text(encoding="utf-8") == "a = 1\n"
+
+
 # --- M6: Incremental repository indexing ---
 
 def test_m6_index_and_search(context, workspace):
