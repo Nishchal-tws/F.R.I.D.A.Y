@@ -85,10 +85,15 @@ def detect_dev_commands(ctx: ToolContext) -> str:
     return json.dumps(_detect_commands_dict(ctx.workspace), indent=2)
 
 
-def _run_dev_kind(ctx: ToolContext, kind: str, command: str = "") -> str:
+def resolve_dev_command(ctx: ToolContext, kind: str, command: str = "") -> str:
     chosen = command.strip() or (_detect_commands_dict(ctx.workspace).get(kind) or "")
     if not chosen:
         raise ToolError(f"No {kind} command detected for this workspace; pass an explicit command.")
+    return chosen
+
+
+def _run_dev_kind(ctx: ToolContext, kind: str, command: str = "") -> str:
+    chosen = resolve_dev_command(ctx, kind, command)
     return run_command_sync(
         chosen,
         cwd=ctx.workspace,

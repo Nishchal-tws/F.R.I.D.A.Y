@@ -95,3 +95,44 @@ def delete_file(ctx: ToolContext, path: str) -> str:
     rel = target.relative_to(ctx.workspace).as_posix()
     target.unlink()
     return f"Deleted {rel}"
+
+
+def preview_file_change(ctx: ToolContext, tool: str, arguments: dict) -> str | None:
+    """Compute a unified diff preview BEFORE a file-mutating tool executes."""
+    try:
+        if tool in ("write_file", "create_file"):
+            path = str(arguments.get("path", ""))
+            content = str(arguments.get("content", ""))
+            target = _safe_path(ctx, path)
+            _check_not_secret(path, target, "preview")
+            before = target.read_text(encoding="utf-8", errors="replace") if target.is_file() else ""
+            return _unified_diff(target.relative_to(ctx.workspace).as_posix(), before, content)
+        if tool == "edit_file":
+            path = str(arguments.get("path", ""))
+            old_text = str(arguments.get("old_text", ""))
+            new_text = str(arguments.get("new_text", ""))
+            replace_all = bool(arguments.get("replace_all", False))
+            target = _safe_path(ctx, path)
+            _check_not_secret(path, target, "preview")
+            if not target.is_file() or not old_text:
+                return None
+            before = target.read_text(encoding="utf-8", errors="replace")
+            if old_text not in before:
+                return None
+            after = before.replace(old_text, new_text) if replace_all else before.replace(old_text, new_text, 1)
+            return _unified_diff(target.relative_to(ctx.workspace).as_posix(), before, after)
+        if tool == "rename_file":
+            src = str(arguments.get("source", ""))
+            dst = str(arguments.get("destination", ""))
+            return f"rename {src} -> {dst}"
+        if tool == "delete_file":
+            path = str(arguments.get("path", ""))
+            target = _safe_path(ctx, path)
+            _check_not_secret(path, target, "preview")
+            if not target.is_file():
+                return None
+            before = target.read_text(encoding="utf-8", errors="replace")
+            return _unified_diff(target.relative_to(ctx.workspace).as_posix(), before, "")
+    except Exception:
+        return None
+    return None

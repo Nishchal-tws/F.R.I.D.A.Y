@@ -1,6 +1,6 @@
 import asyncio
 
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 
 from app.core.config import model_settings
 from app.llm.state.state_manager import get_state_manager
@@ -12,6 +12,7 @@ from app.schemas.chat import (
     PendingApproval,
 )
 from app.services.agent import FridayAgent
+from app.services.auth import authenticate_websocket, require_auth
 from app.services.devices import get_device_hub
 from app.services.approvals import ApprovalBroker
 
@@ -29,7 +30,7 @@ def health():
     return {"status": "ok", }
 
 
-@router.get("/local-status")
+@router.get("/local-status", dependencies=[Depends(require_auth)])
 async def local_status():
     """Report the active provider: reachability, model, and key status (never the key)."""
     state = get_state_manager()
@@ -53,19 +54,19 @@ async def local_status():
     return result
 
 
-@router.get("/devices")
+@router.get("/devices", dependencies=[Depends(require_auth)])
 def list_devices():
     """List authenticated device workers connected to this server process."""
     return device_hub.list_devices()
 
 
-@router.get("/approvals", response_model=list[PendingApproval])
+@router.get("/approvals", response_model=list[PendingApproval], dependencies=[Depends(require_auth)])
 async def list_approvals():
     """Tool calls currently waiting on a human decision."""
     return broker.pending()
 
 
-@router.post("/approvals/{approval_id}", response_model=ApprovalResult)
+@router.post("/approvals/{approval_id}", response_model=ApprovalResult, dependencies=[Depends(require_auth)])
 def resolve_approval(approval_id: str, decision: ApprovalDecision):
     """Answer a pending tool call.
 
@@ -78,7 +79,7 @@ def resolve_approval(approval_id: str, decision: ApprovalDecision):
     )
 
 
-@router.post("/chat", response_model=ChatResponse)
+@router.post("/chat", response_model=ChatResponse, dependencies=[Depends(require_auth)])
 async def chat(request: ChatRequest):
     """Run one turn. Holds the connection while a mutating tool awaits approval.
 
@@ -111,6 +112,9 @@ async def ws_chat(websocket: WebSocket):
     One agent lives for the connection, so conversation memory persists across
     turns for the life of the socket.
     """
+    if authenticate_websocket(websocket) is None:
+        await websocket.close(code=1008, reason="Authentication required")
+        return
     await websocket.accept()
 
     inbox: asyncio.Queue = asyncio.Queue()

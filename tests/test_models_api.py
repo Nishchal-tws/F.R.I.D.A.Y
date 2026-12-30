@@ -9,11 +9,18 @@ from app.main import app
 
 @pytest.fixture
 def client():
+    from app.services.auth import get_auth_service
+
+    svc = get_auth_service()
+    if svc.is_setup_complete():
+        token = svc.login("owner@friday.local", "test-password-123", "pytest")["token"]
+    else:
+        token = svc.signup("owner@friday.local", "test-password-123", "pytest")["token"]
     return TestClient(
         app,
         client=("127.0.0.1", 12345),
         base_url="http://127.0.0.1",
-        headers={"host": "127.0.0.1"},
+        headers={"host": "127.0.0.1", "authorization": f"Bearer {token}"},
     )
 
 

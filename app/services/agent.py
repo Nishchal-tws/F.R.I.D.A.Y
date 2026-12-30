@@ -227,8 +227,15 @@ class FridayAgent:
             return f"Action refused (R3): {decision.reason}"
 
         if decision.requires_approval:
+            approval_args = dict(arguments)
+            if name in ("write_file", "create_file", "edit_file", "rename_file", "delete_file"):
+                from app.tools.files import preview_file_change
+
+                diff_preview = preview_file_change(self.context, name, arguments)
+                if diff_preview:
+                    approval_args["diff_preview"] = diff_preview
             try:
-                approved = await self._approve(name, arguments, str(decision.risk_level))
+                approved = await self._approve(name, approval_args, str(decision.risk_level))
             except asyncio.CancelledError:
                 self._audit(tool=name, decision_obj=decision, decision="cancelled", status="cancelled",
                             arguments=arguments, tool_call_id=tool_call_id, detail="cancelled while awaiting approval")
@@ -247,6 +254,12 @@ class FridayAgent:
                 output = await get_device_hub().execute(name, arguments)
             elif name == "run_shell":
                 output = await self._run_shell(arguments)
+            elif name in ("run_tests", "run_lint", "run_build"):
+                from app.tools.dev import resolve_dev_command
+
+                kind = name.removeprefix("run_").rstrip("s")  # test | lint | build
+                cmd = resolve_dev_command(self.context, kind, str(arguments.get("command", "")))
+                output = await self._run_shell({"command": cmd})
             else:
                 output = await asyncio.to_thread(tool_fn, self.context, **arguments)
             status_word = "executed"
